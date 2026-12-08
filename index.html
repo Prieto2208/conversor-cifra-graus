@@ -898,6 +898,15 @@ function chordToDegree(chord, settings) {
   return result;
 }
 
+// ---------- 3b. Limpar texto colado ----------
+// Sites de cifra (ex.: Cifra Club) colocam um caractere invisível no começo de cada linha
+// (espaço de largura zero, U+200B). Com ele, nenhuma linha era reconhecida como acordes.
+// Também troca sustenido/bemol tipográficos (♯ ♭) pelos comuns (# b).
+const INVISIBLE_RE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+function cleanCifra(text) {
+  return text.replace(INVISIBLE_RE, "").replace(/♯/g, "#").replace(/♭/g, "b");
+}
+
 // ---------- 4. Decidir se uma linha é de acordes ----------
 const LABEL_RE = /^\[.*\]$/;      // [Intro], [Refrão]...
 const PARENS_ONLY_RE = /^[()]+$/; // "(" ou ")" soltos
@@ -907,8 +916,11 @@ function splitToken(token) {
   let lead = "";
   let core = token;
   while (core.startsWith("(")) { lead += "("; core = core.slice(1); }
-  if (parseChord(core)) return { lead, core, trail: "" };
   let trail = "";
+  // ")" sem "(" correspondente fecha um grupo, ex.: o "E)" de "(E  E4  E)": não é do acorde
+  const count = (ch) => core.split(ch).length - 1;
+  while (core.endsWith(")") && count(")") > count("(")) { trail = ")" + trail; core = core.slice(0, -1); }
+  if (parseChord(core)) return { lead, core, trail };
   while (core.endsWith(")")) {
     trail = ")" + trail;
     core = core.slice(0, -1);
@@ -1390,7 +1402,17 @@ function detectKey() {
   modeSel.value = m[3] ? "minor" : "major";
 }
 
-input.addEventListener("input", () => { detectKey(); render(); });
+input.addEventListener("input", () => {
+  const clean = cleanCifra(input.value);
+  if (clean !== input.value) {
+    // Mantém o cursor no lugar, descontando os caracteres removidos antes dele
+    const caret = cleanCifra(input.value.slice(0, input.selectionStart)).length;
+    input.value = clean;
+    input.setSelectionRange(caret, caret);
+  }
+  detectKey();
+  render();
+});
 relativeChk.addEventListener("change", render);
 
 // Tom + Modo formam o tom da música, e a cifra original acompanha o que está selecionado
@@ -1479,7 +1501,7 @@ function songLines(record) {
     return record.graus.split("\n").map((t) => ({ text: t, isChordLine: isDegreeLine(t) }));
   }
   const settings = getSettings(record.tom, record.modo, record.relativo);
-  return record.cifra.split("\n").map((line) => {
+  return cleanCifra(record.cifra).split("\n").map((line) => {
     const r = convertLine(line, settings);
     return { text: r.text, isChordLine: r.isChordLine };
   });
@@ -2059,7 +2081,7 @@ async function openSong(id) {
   if (error) { console.error(error); renderLibrary("Não foi possível abrir essa cifra."); return; }
   currentId = data.id;
   titleInput.value = data.titulo;
-  input.value = data.cifra;
+  input.value = cleanCifra(data.cifra);
   rootSel.value = data.tom;
   modeSel.value = data.modo;
   relativeChk.checked = data.relativo;
